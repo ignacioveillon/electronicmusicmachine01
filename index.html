@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Drum Machine + Bass + Melody</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+  <style>
+    body { font-family: Arial, sans-serif; background:#111; color:#fff; text-align:center; padding:40px; }
+    button,input[type=range]{margin:8px;padding:12px;border-radius:8px;font-size:16px;cursor:pointer;}
+    button{border:none;background:#4cafef;color:#000;}
+    button:hover{background:#3a9dd9;}
+    button.melody-btn{background:#ff6b6b;}
+    button.melody-btn:hover{background:#ff5252;}
+    input[type=range]{width:300px;}
+    .slider-container{margin:8px; display:flex; align-items:center; justify-content:center;}
+    .slider-container span{width:60px;margin-left:10px;text-align:left;}
+    .section{margin:30px 0; padding:20px; background:#222; border-radius:10px;}
+    .section h3{margin-top:0;}
+    
+    #timeline { display: flex; gap: 2px; margin: 20px auto; justify-content: center; max-width: 800px; flex-wrap: wrap; }
+    .note { height: 35px; display: flex; align-items: center; justify-content: center; border: 1px solid #666; background-color: #444; font-weight: bold; font-family: sans-serif; color: #fff; border-radius: 4px; }
+    .note.eighth { width: 35px; }
+    .note.sixteenth { width: 18px; }
+    .playing { background-color: #ff6b6b !important; }
+    .rest { background-color: #222; }
+  </style>
+</head>
+<body>
+  <h1>Electronic Music Machine (140 BPM)</h1>
+  
+  <div class="section">
+    <h3>Transport Controls</h3>
+    <button id="startBtn">Start Drums + Bass</button>
+    <button id="stopBtn">Stop All</button>
+    <button id="melodyBtn" class="melody-btn">Toggle Melody</button>
+  </div>
+
+  <div class="section">
+    <h3>Drum Controls</h3>
+    <div class="slider-container">
+      <label for="clapVolume">Clap Volume:</label>
+      <input type="range" id="clapVolume" min="0" max="1" step="0.01" value="0.25">
+      <span id="clapVolValue">0.25</span>
+    </div>
+    <div class="slider-container">
+      <label for="hatVolume">Hi-Hat Volume:</label>
+      <input type="range" id="hatVolume" min="0" max="1" step="0.01" value="0.25">
+      <span id="hatVolValue">0.25</span>
+    </div>
+  </div>
+
+  <div class="section">
+    <h3>Bass Controls</h3>
+    <div class="slider-container">
+      <label for="bassVolume">Bass Volume:</label>
+      <input type="range" id="bassVolume" min="0" max="0.20" step="0.01" value="0.10">
+      <span id="bassVolValue">0.10</span>
+    </div>
+  </div>
+
+  <div class="section">
+    <h3>Melody Controls</h3>
+    <div class="slider-container">
+      <label for="melodyVolume">Melody Volume:</label>
+      <input type="range" id="melodyVolume" min="0" max="0.8" step="0.01" value="0.4">
+      <span id="melodyVolValue">0.40</span>
+    </div>
+    <div class="slider-container">
+      <label for="reverbDecay">Reverb Decay:</label>
+      <input type="range" id="reverbDecay" min="0.1" max="8" step="0.1" value="3">
+      <span id="reverbDecayValue">3.0</span>
+    </div>
+    <div class="slider-container">
+      <label for="reverbMix">Reverb Mix:</label>
+      <input type="range" id="reverbMix" min="0" max="1" step="0.01" value="0.6">
+      <span id="reverbMixValue">0.60</span>
+    </div>
+  </div>
+
+  <div class="section">
+    <h3>Melody Pattern</h3>
+    <div id="timeline"></div>
+  </div>
+
+<script>
+// Wait for Tone.js to load
+window.addEventListener('load', function() {
+  if (typeof Tone === 'undefined') {
+    console.error('Tone.js failed to load');
+    document.body.innerHTML = '<h1>Error: Tone.js failed to load. Please refresh the page.</h1>';
+    return;
+  }
+
+/* ---------------- SETUP ---------------- */
+console.log("Initializing Tone.js components...");
+
+// Add master volume
+const masterVolume = new Tone.Gain(0.7).toDestination();
+
+/* ---------------- DRUM MACHINE ---------------- */
+// KICK DRUM
+const F1=43.65,F4=F1*4;
+function triggerKick(time){
+  console.log("Triggering kick at", time);
+  const oscMain=new Tone.Oscillator({type:"sine",frequency:F4,volume:-6});
+  const ampMain=new Tone.Gain(1);
+  oscMain.connect(ampMain);
+  oscMain.frequency.setValueAtTime(F4,time);
+  oscMain.frequency.exponentialRampToValueAtTime(F1,time+0.063);
+  ampMain.gain.setValueAtTime(1,time);
+  ampMain.gain.exponentialRampToValueAtTime(0.0001,time+0.125);
+  oscMain.start(time);oscMain.stop(time+0.25);
+
+  const oscSub=new Tone.Oscillator({type:"sine",frequency:F1,volume:-3});
+  const ampSub=new Tone.Gain(0.6);
+  oscSub.connect(ampSub);
+  ampSub.gain.setValueAtTime(0.6,time);
+  ampSub.gain.exponentialRampToValueAtTime(0.0001,time+1.0);
+  oscSub.start(time);oscSub.stop(time+1.0);
+  return {main:ampMain,sub:ampSub};
+}
+
+// RUMBLE PROCESSING
+const reverbRumble=new Tone.Reverb({decay:6,wet:0.4});
+const distortionRumble=new Tone.Distortion({distortion:0.4,oversample:"4x"});
+const filterRumble=new Tone.Filter(F1*2,"lowpass");
+const eqRumble=new Tone.EQ3({low:+6,mid:0,high:-6});
+const compRumble=new Tone.Compressor({threshold:-24,ratio:6});
+const rumbleGain=new Tone.Gain(0.25).connect(masterVolume);
+reverbRumble.chain(distortionRumble,filterRumble,eqRumble,compRumble,rumbleGain);
+const cleanGain=new Tone.Gain(0.6).connect(masterVolume);
+
+// CLAP
+const noise=new Tone.Noise("white");
+const bandpass=new Tone.Filter({type:"bandpass",frequency:1800,Q:1});
+const highpass=new Tone.Filter({type:"highpass",frequency:400});
+const envs=[
+  new Tone.AmplitudeEnvelope({attack:0.001,decay:0.08,sustain:0,release:0.02}),
+  new Tone.AmplitudeEnvelope({attack:0.001,decay:0.10,sustain:0,release:0.03}),
+  new Tone.AmplitudeEnvelope({attack:0.001,decay:0.12,sustain:0,release:0.04}),
+  new Tone.AmplitudeEnvelope({attack:0.001,decay:0.14,sustain:0,release:0.05})
+];
+const clapGain=new Tone.Gain(0.25).connect(masterVolume);
+const reverbClap=new Tone.Reverb({decay:1.5,wet:0.3}).connect(clapGain);
+noise.connect(bandpass);bandpass.connect(highpass);
+highpass.fan(...envs);envs.forEach(e=>e.connect(reverbClap));
+function triggerClap(time){
+  console.log("Triggering clap at", time);
+  envs.forEach((e,i)=>e.triggerAttackRelease(0.08+i*0.02,time+i*0.015));
+}
+
+// HI-HAT
+let currentNote="C7";
+
+// FM component for metallic sound
+const metallicFM=new Tone.FMSynth({
+  harmonicity:8,modulationIndex:32,
+  oscillator:{type:"square"},
+  envelope:{attack:0.001,decay:0.214,sustain:0,release:0},
+  modulation:{type:"square"},
+  modulationEnvelope:{attack:0.001,decay:0.214,sustain:0,release:0}
+});
+
+// Noise component
+const hatNoise = new Tone.Noise("white");
+const hatNoiseGain = new Tone.Gain(0);
+const hatNoiseFilter = new Tone.Filter(8000, "highpass");
+
+hatNoise.connect(hatNoiseGain);
+hatNoiseGain.connect(hatNoiseFilter);
+
+// Setup hi-hat bus and connect both components
+const hiHatBus=new Tone.Gain(0.25);
+const fmGain=new Tone.Gain(0.5);
+const fmFilter=new Tone.Filter(6000,"highpass");
+
+metallicFM.connect(fmGain);
+fmGain.connect(fmFilter);
+fmFilter.connect(hiHatBus);
+hatNoiseFilter.connect(hiHatBus);
+
+const comp=new Tone.Compressor({threshold:-20,ratio:4,attack:0.002,release:0.05,knee:6});
+const dist=new Tone.Distortion({distortion:0.3,oversample:"4x"});
+const eq=new Tone.EQ3(-12,0,2);
+const reverb=new Tone.Reverb({decay:0.5,preDelay:0.01,wet:0.2});
+hiHatBus.chain(comp,dist,eq,reverb).connect(masterVolume);
+
+function triggerHiHat(time){
+  console.log("Triggering hi-hat FM + Noise at", time);
+  metallicFM.triggerAttackRelease(currentNote,"16n",time);
+  hatNoiseGain.gain.cancelScheduledValues(time);
+  hatNoiseGain.gain.setValueAtTime(0, time);
+  hatNoiseGain.gain.linearRampToValueAtTime(0.6, time + 0.001);
+  hatNoiseGain.gain.exponentialRampToValueAtTime(0.01, time + 0.1);
+  hatNoiseGain.gain.linearRampToValueAtTime(0, time + 0.12);
+}
+
+/* ---------------- BASS SYNTH ---------------- */
+const bassAmp=new Tone.Gain(0.10);
+const bassFilter=new Tone.Filter({type:"lowpass",frequency:800,Q:4});
+const bassDist=new Tone.Distortion({distortion:0.4,oversample:"4x"});
+const bassComp=new Tone.Compressor({threshold:-28,ratio:4,attack:0.03,release:0.12,knee:6});
+const bassEQ=new Tone.EQ3(0,0,0);
+const bassRev=new Tone.Reverb({decay:2,preDelay:0.01,wet:0.3});
+bassAmp.chain(bassFilter,bassDist,bassComp,bassEQ,bassRev,masterVolume);
+
+let bassOsc=null;
+let bassPart=null;
+function midiToFreq(m){return 440*Math.pow(2,(m-69)/12);}
+function triggerBassFilterEnv(time){
+  const freq=bassFilter.frequency;
+  const now=time||Tone.now();
+  const min=0.001;
+  freq.setValueAtTime(freq.getValueAtTime(now)||min,now);
+  freq.exponentialRampToValueAtTime(1000,now+0.015);
+  freq.setTargetAtTime(min,now+0.015,0.355/3);
+}
+function setupBass(){
+  console.log("Setting up bass...");
+  if(bassOsc){bassOsc.dispose();}
+  if(bassPart){bassPart.dispose();}
+  
+  bassOsc=new Tone.Oscillator(midiToFreq(24),"sawtooth").connect(bassAmp);
+  bassOsc.start();
+  bassPart=new Tone.Part((time)=>{
+    console.log("Bass trigger at", time);
+    triggerBassFilterEnv(time);
+  },[
+    ["0:0:0","hit"],["0:0:2","hit"],["0:1:2","hit"],["0:2:2","hit"],["0:3:2","hit"]
+  ]);
+  bassPart.loop=true;bassPart.loopEnd="1m";
+  bassPart.start(0);
+}
+
+/* ---------------- MELODY SYNTH ---------------- */
+const melodyReverb = new Tone.Reverb({
+  decay: 3,
+  preDelay: 0.1,
+  wet: 0.6
+});
+const melodyGain = new Tone.Gain(0.4).connect(melodyReverb);
+melodyReverb.connect(masterVolume);
+
+let melodyReverbReady = false;
+melodyReverb.generate().then(() => {
+  melodyReverbReady = true;
+  console.log("Melody reverb ready");
+});
+
+// Melody pattern
+const melody = [
+  { note: "Ab4", duration: 8 }, // eighth notes
+  { note: "G4", duration: 8 },
+  { note: null, duration: 8 }, // rest
+  { note: "Ab4", duration: 8 },
+  { note: "G4", duration: 8 },
+  { note: "G3", duration: 8 },
+  { note: "G3", duration: 16 }, // sixteenth notes
+  { note: "G3", duration: 16 },
+  { note: "G3", duration: 8 },
+  { note: "Ab3", duration: 8 },
+  { note: "G3", duration: 8 },
+  { note: null, duration: 4*3 } // quarter rest * 3
+];
+
+// Convert note to frequency
+function noteToFreq(note) {
+  return Tone.Frequency(note).toFrequency();
+}
+
+// Play melody note
+function playMelodyNote(frequency, duration, time) {
+  const osc = new Tone.Oscillator(frequency, "sawtooth");
+  const gain = new Tone.Gain(0);
+  
+  osc.connect(gain);
+  gain.connect(melodyGain);
+  
+  const attackTime = 0.01;
+  const noteDuration = Tone.Time("16n") * (16 / duration); // Convert duration to actual time
+  
+  gain.gain.setValueAtTime(0, time);
+  gain.gain.linearRampToValueAtTime(0.8, time + attackTime);
+  gain.gain.linearRampToValueAtTime(0, time + noteDuration - 0.01);
+  
+  osc.start(time);
+  osc.stop(time + noteDuration);
+}
+
+// Timeline visualization
+const timeline = document.getElementById("timeline");
+function formatNoteDisplay(note) {
+  if (!note) return "Rest";
+  return note.replace("b", "♭");
+}
+
+melody.forEach((item, i) => {
+  const div = document.createElement("div");
+  div.className = "note";
+  div.textContent = formatNoteDisplay(item.note);
+  div.id = "note-" + i;
+
+  if(item.duration === 16) div.classList.add("sixteenth");
+  else div.classList.add("eighth");
+
+  if(!item.note) div.classList.add("rest");
+  timeline.appendChild(div);
+});
+
+// Add extra rest notes to fill out the pattern
+for(let i = 0; i < 2; i++){
+  const div = document.createElement("div");
+  div.className = "note rest eighth";
+  div.textContent = "Rest";
+  timeline.appendChild(div);
+}
+
+/* ---------------- MELODY SEQUENCER ---------------- */
+let melodyPart = null;
+let melodyEnabled = false;
+
+function setupMelody() {
+  if (melodyPart) {
+    melodyPart.dispose();
+  }
+  
+  // Convert melody to Tone.js Part format
+  const melodyEvents = [];
+  let currentTime = 0;
+  
+  melody.forEach((item, index) => {
+    if (item.note) {
+      const freq = noteToFreq(item.note);
+      melodyEvents.push([
+        Tone.Time("16n") * currentTime,
+        { freq: freq, duration: item.duration, index: index }
+      ]);
+    }
+    // Visual update event
+    melodyEvents.push([
+      Tone.Time("16n") * currentTime,
+      { visualOnly: true, index: index }
+    ]);
+    
+    currentTime += 16 / item.duration;
+  });
+  
+  melodyPart = new Tone.Part((time, event) => {
+    if (event.visualOnly) {
+      // Update visual
+      Tone.Draw.schedule(() => {
+        melody.forEach((_, j) => {
+          const noteEl = document.getElementById("note-" + j);
+          if (noteEl) noteEl.classList.remove("playing");
+        });
+        const currentNoteEl = document.getElementById("note-" + event.index);
+        if (currentNoteEl) currentNoteEl.classList.add("playing");
+      }, time);
+    } else if (melodyEnabled && melodyReverbReady) {
+      // Play note
+      playMelodyNote(event.freq, event.duration, time);
+    }
+  }, melodyEvents);
+  
+  melodyPart.loop = true;
+  melodyPart.loopEnd = "1m"; // 1 measure
+  melodyPart.start(0);
+}
+
+/* ---------------- TRANSPORT ---------------- */
+Tone.Transport.bpm.value=140;
+let beatCounter=0;
+let drumLoop = null;
+
+function createDrumLoop(){
+  drumLoop = Tone.Transport.scheduleRepeat(time=>{
+    beatCounter=(beatCounter%4)+1;
+    console.log("Beat", beatCounter, "at time", time);
+    
+    // KICK on every beat
+    const kick=triggerKick(time);
+    kick.main.connect(cleanGain);
+    kick.sub.connect(reverbRumble);
+    
+    // CLAP on beats 2 and 4
+    if(beatCounter===2||beatCounter===4){
+      triggerClap(time);
+    }
+    
+    // HI-HAT on off-beats
+    triggerHiHat(time+Tone.Time("8n"));
+  },"4n");
+}
+
+/* ---------------- CONTROLS ---------------- */
+let isRunning = false;
+
+document.getElementById("startBtn").addEventListener("click",async()=>{
+  try {
+    await Tone.start();
+    console.log("Tone.js AudioContext started");
+    
+    if (!isRunning) {
+      // Start noise generators
+      noise.start();
+      hatNoise.start();
+      
+      // Setup bass and melody
+      setupBass();
+      setupMelody();
+      
+      // Create and start drum loop
+      createDrumLoop();
+      
+      // Start transport
+      Tone.Transport.start("+0.1");
+      isRunning = true;
+      console.log("Transport started");
+    }
+  } catch (error) {
+    console.error("Error starting audio:", error);
+  }
+});
+
+document.getElementById("stopBtn").addEventListener("click",()=>{
+  if (isRunning) {
+    // Stop transport
+    Tone.Transport.stop();
+    Tone.Transport.cancel(0);
+    
+    // Clear drum loop
+    if (drumLoop !== null) {
+      Tone.Transport.clear(drumLoop);
+      drumLoop = null;
+    }
+    
+    // Stop and clean bass
+    if (bassPart) {
+      bassPart.stop();
+      bassPart.dispose();
+      bassPart = null;
+    }
+    if (bassOsc) {
+      bassOsc.stop();
+      bassOsc.dispose();
+      bassOsc = null;
+    }
+    
+    // Stop and clean melody
+    if (melodyPart) {
+      melodyPart.stop();
+      melodyPart.dispose();
+      melodyPart = null;
+    }
+    
+    // Stop noise generators
+    try {
+      noise.stop();
+      hatNoise.stop();
+    } catch(e) {
+      console.log("Noise already stopped");
+    }
+    
+    // Clear visual indicators
+    melody.forEach((_, i) => {
+      const noteEl = document.getElementById("note-" + i);
+      if (noteEl) noteEl.classList.remove("playing");
+    });
+    
+    beatCounter = 0;
+    isRunning = false;
+    melodyEnabled = false;
+    document.getElementById("melodyBtn").textContent = "Toggle Melody";
+    console.log("Audio stopped and cleaned up");
+  }
+});
+
+document.getElementById("melodyBtn").addEventListener("click", () => {
+  melodyEnabled = !melodyEnabled;
+  document.getElementById("melodyBtn").textContent = melodyEnabled ? "Melody ON" : "Melody OFF";
+  console.log("Melody", melodyEnabled ? "enabled" : "disabled");
+});
+
+/* ---------------- SLIDERS ---------------- */
+document.getElementById("clapVolume").addEventListener("input",e=>{
+  const v=parseFloat(e.target.value);
+  clapGain.gain.value=v;
+  document.getElementById("clapVolValue").textContent=v.toFixed(2);
+});
+
+document.getElementById("hatVolume").addEventListener("input",e=>{
+  const v=parseFloat(e.target.value);
+  hiHatBus.gain.value=v;
+  document.getElementById("hatVolValue").textContent=v.toFixed(2);
+});
+
+document.getElementById("bassVolume").addEventListener("input",e=>{
+  const v=parseFloat(e.target.value);
+  bassAmp.gain.value=v;
+  document.getElementById("bassVolValue").textContent=v.toFixed(2);
+});
+
+document.getElementById("melodyVolume").addEventListener("input",e=>{
+  const v=parseFloat(e.target.value);
+  melodyGain.gain.value=v;
+  document.getElementById("melodyVolValue").textContent=v.toFixed(2);
+});
+
+document.getElementById("reverbDecay").addEventListener("input",e=>{
+  const v=parseFloat(e.target.value);
+  melodyReverb.decay = v;
+  document.getElementById("reverbDecayValue").textContent=v.toFixed(1);
+});
+
+document.getElementById("reverbMix").addEventListener("input",e=>{
+  const v=parseFloat(e.target.value);
+  melodyReverb.wet.value = v;
+  document.getElementById("reverbMixValue").textContent=v.toFixed(2);
+});
+
+});
+</script>
+</body>
+</html>
